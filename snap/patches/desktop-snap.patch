@@ -1,7 +1,7 @@
 diff --git a/src/main/lib/ipc/index.ts b/src/main/lib/ipc/index.ts
 --- a/src/main/lib/ipc/index.ts
 +++ b/src/main/lib/ipc/index.ts
-@@ -68,10 +68,37 @@
+@@ -78,10 +78,37 @@ function wireReleaseCacheBroadcast(): void {
    })
  }
  
@@ -40,22 +40,22 @@ diff --git a/src/main/lib/ipc/index.ts b/src/main/lib/ipc/index.ts
    const warnStartupWrite = (op: string) => (err: unknown) => {
      console.warn(`[ipc] Skipped startup installations ${op}:`, err)
    }
-@@ -98,7 +125,7 @@
+@@ -108,7 +135,7 @@ export function register(callbacks: RegisterCallbacks = {}): Promise<void> {
      .catch(warnStartupWrite('ensureExists(cloud)'))
    installations.enforceCloudName().catch(warnStartupWrite('enforceCloudName'))
  
 -  {
 +  if (!process.env.SNAP) {
-     const desktopInfo = detectDesktopInstall()
-     if (desktopInfo) {
-       installations
+     let desktopInfo: ReturnType<typeof detectDesktopInstall> = null
+     try {
+       desktopInfo = detectDesktopInstall()
 diff --git a/src/main/lib/ipc/sessionActions/launch.ts b/src/main/lib/ipc/sessionActions/launch.ts
 --- a/src/main/lib/ipc/sessionActions/launch.ts
 +++ b/src/main/lib/ipc/sessionActions/launch.ts
-@@ -1459,7 +1459,7 @@
+@@ -1541,7 +1541,7 @@ async function runLaunch(
      })
      try {
-       await waitForUrl(launchCmd.url!, {
+       await waitForUrl(rawUrl, {
 -        timeoutMs: 15000,
 +        timeoutMs: installationId === 'snap-server' ? 120000 : 15000,
          signal: abort.signal,
@@ -64,7 +64,7 @@ diff --git a/src/main/lib/ipc/sessionActions/launch.ts b/src/main/lib/ipc/sessio
 diff --git a/src/main/lib/updater.ts b/src/main/lib/updater.ts
 --- a/src/main/lib/updater.ts
 +++ b/src/main/lib/updater.ts
-@@ -123,6 +123,7 @@
+@@ -151,6 +151,7 @@ export function notifyAutoUpdateChanged(): void {
  }
  
  function isSystemPackageInstall(): boolean {
@@ -72,19 +72,15 @@ diff --git a/src/main/lib/updater.ts b/src/main/lib/updater.ts
    if (process.platform !== 'linux' || !app.isPackaged) return false
    if (process.env.APPIMAGE) return false
    const appPath = app.getPath('exe')
-@@ -154,7 +155,10 @@
+@@ -189,6 +190,7 @@ function forbidDowngrade(): void {
  export function syncInstallOnQuitPolicy(): void {
    try {
      electronAutoUpdater.autoInstallOnAppQuit =
--      !_installOnQuitSuppressedForSession && !isStartupInstallEnabled() && isAutoInstallEnabled()
 +      !process.env.SNAP &&
-+      !_installOnQuitSuppressedForSession &&
-+      !isStartupInstallEnabled() &&
-+      isAutoInstallEnabled()
-   } catch {}
- }
- 
-@@ -250,6 +254,7 @@
+       !_installOnQuitSuppressedForSession &&
+       !_installOnQuitHeldForNonNewerBuild &&
+       !isStartupInstallEnabled() &&
+@@ -303,6 +305,7 @@ function emitDesktopUpdateError(
  }
  
  function getAutoUpdater() {
@@ -92,7 +88,7 @@ diff --git a/src/main/lib/updater.ts b/src/main/lib/updater.ts
    return todesktop.autoUpdater
  }
  
-@@ -441,6 +446,9 @@
+@@ -510,6 +513,9 @@ async function checkForUpdate(
  export function runCheck(
    source: string
  ): Promise<{ available: boolean; version?: string; error?: string }> {
@@ -102,7 +98,7 @@ diff --git a/src/main/lib/updater.ts b/src/main/lib/updater.ts
    return checkForUpdate(source)
  }
  
-@@ -456,6 +464,7 @@
+@@ -525,6 +531,7 @@ export function onUpdateStateChanged(cb: (state: AppUpdateState) => void): () =>
  }
  
  export async function downloadUpdate(): Promise<void> {
@@ -110,15 +106,15 @@ diff --git a/src/main/lib/updater.ts b/src/main/lib/updater.ts
    _userInitiatedDownload = true
    emitUpdateTelemetry(
      'comfy.desktop.app_update.download_started',
-@@ -489,6 +498,7 @@
+@@ -558,6 +565,7 @@ export async function downloadUpdate(): Promise<void> {
  }
  
  export function installUpdate(userInitiated = true): void {
 +  if (process.env.SNAP) return
-   const updateSource = userInitiated ? 'install_call' : 'startup_install'
+   const updateSource: InstallAttemptSource = userInitiated ? 'install_call' : 'startup_install'
    if (isSessionEnding()) {
      return
-@@ -816,6 +826,10 @@
+@@ -971,6 +979,10 @@ function stopRunningComfyWhenQuittingForUpdate(): void {
  }
  
  export function register(): void {
@@ -127,9 +123,9 @@ diff --git a/src/main/lib/updater.ts b/src/main/lib/updater.ts
 +    electronAutoUpdater.autoInstallOnAppQuit = false
 +  }
    bindUpdaterEvents()
+   app.on('before-quit', stopRunningComfyWhenQuittingForUpdate)
  
-   syncInstallOnQuitPolicy()
-@@ -843,6 +857,8 @@
+@@ -999,6 +1011,8 @@ export function register(): void {
  
    ipcMain.handle('get-app-update-state', () => getCurrentUpdateState())
  
@@ -141,7 +137,7 @@ diff --git a/src/main/lib/updater.ts b/src/main/lib/updater.ts
 diff --git a/src/main/settings.ts b/src/main/settings.ts
 --- a/src/main/settings.ts
 +++ b/src/main/settings.ts
-@@ -74,7 +74,7 @@
+@@ -84,7 +84,7 @@ type SettingsDefaults = Pick<KnownSettings, DefaultedSettingKey>
  
  const dataPath = path.join(configDir(), 'settings.json')
  
@@ -153,7 +149,7 @@ diff --git a/src/main/settings.ts b/src/main/settings.ts
 diff --git a/src/main/sources/index.ts b/src/main/sources/index.ts
 --- a/src/main/sources/index.ts
 +++ b/src/main/sources/index.ts
-@@ -17,4 +17,5 @@
+@@ -17,4 +17,5 @@ const sources: SourcePlugin[] = [
    comfybuilder
  ]
  
@@ -163,10 +159,10 @@ diff --git a/src/main/sources/index.ts b/src/main/sources/index.ts
 diff --git a/src/renderer/src/panel/PanelApp.vue b/src/renderer/src/panel/PanelApp.vue
 --- a/src/renderer/src/panel/PanelApp.vue
 +++ b/src/renderer/src/panel/PanelApp.vue
-@@ -603,7 +603,7 @@
-         :saved-plan="savedSetup?.plan ?? null"
+@@ -933,7 +933,7 @@ onUnmounted(() => {
          @install="handleSetupInstall"
          @change="handleSetupChange"
+         @location-change="handleSetupLocationChange"
 -        @complete-skip="completeFirstUseAndDismiss"
 +        @complete-skip="completeFirstUseAndDismiss(true)"
          @chain-migrate="handleFirstUseChainMigrate"
@@ -175,16 +171,16 @@ diff --git a/src/renderer/src/panel/PanelApp.vue b/src/renderer/src/panel/PanelA
 diff --git a/src/renderer/src/panel/useFirstUseChain.ts b/src/renderer/src/panel/useFirstUseChain.ts
 --- a/src/renderer/src/panel/useFirstUseChain.ts
 +++ b/src/renderer/src/panel/useFirstUseChain.ts
-@@ -32,7 +32,7 @@
+@@ -35,7 +35,7 @@ export interface FirstUseChainApi {
    chainingFirstUseToNewInstall: Ref<boolean>
    setupConsent: Ref<SetupConsent | null>
    savedSetup: Readonly<ShallowRef<SavedSetup | null>>
 -  completeFirstUseAndDismiss: () => Promise<void>
 +  completeFirstUseAndDismiss: (launchServer?: boolean) => Promise<void>
    handleSetupInstall: (plan: SetupPlan) => Promise<void>
-   handleSetupChange: (consent: SetupConsent) => Promise<void>
-   handleNewInstallConsentChange: (accepted: boolean) => void
-@@ -108,8 +108,20 @@
+   handleSetupChange: (consent: SetupConsent, pickedInstallRoot?: string) => Promise<void>
+   handleSetupLocationChange: (installRoot: string) => void
+@@ -120,8 +120,20 @@ export function useFirstUseChain(opts: FirstUseChainOpts): FirstUseChainApi {
      }
    }
  
@@ -209,7 +205,7 @@ diff --git a/src/renderer/src/panel/useFirstUseChain.ts b/src/renderer/src/panel
 diff --git a/src/renderer/src/views/InstallWizardModal.vue b/src/renderer/src/views/InstallWizardModal.vue
 --- a/src/renderer/src/views/InstallWizardModal.vue
 +++ b/src/renderer/src/views/InstallWizardModal.vue
-@@ -135,7 +135,10 @@
+@@ -153,7 +153,10 @@ const managedWorkspaceId = computed(() => {
  })
  const workspaceInstallMode = ref<'managed' | 'public'>('managed')
  const managedBuildMode = computed(
@@ -221,7 +217,7 @@ diff --git a/src/renderer/src/views/InstallWizardModal.vue b/src/renderer/src/vi
  )
  const localInstallMode = computed(() => !managedBuildMode.value)
  const setupPicked = computed(
-@@ -162,7 +165,9 @@
+@@ -180,7 +183,9 @@ const installSourceTabs = computed<InstallSourceTab[]>(() => {
    const standaloneIndex = tabs.findIndex(
      (tab) => tab.kind === 'source' && tab.source.id === 'standalone'
    )
@@ -232,9 +228,9 @@ diff --git a/src/renderer/src/views/InstallWizardModal.vue b/src/renderer/src/vi
  
    return tabs
  })
-@@ -600,6 +605,9 @@
+@@ -642,6 +647,9 @@ async function initializeInstallMode(
    defaultInstPath.value = installDir ?? ''
-   instPath.value = defaultInstPath.value
+   if (!keepPath || !instPath.value) instPath.value = setupInstallRoot || defaultInstPath.value
  
 +  await loadSources()
 +  if (gen !== modeGeneration) return
@@ -242,7 +238,7 @@ diff --git a/src/renderer/src/views/InstallWizardModal.vue b/src/renderer/src/vi
    if (managedBuildMode.value) {
      await Promise.all([initializeManagedBuilds(gen, refreshManagedBuilds), loadSources()])
    } else {
-@@ -651,7 +659,8 @@
+@@ -693,7 +701,8 @@ async function initializeLocalInstall(gen: number, requestedSource?: Source): Pr
    await loadSources()
    if (gen !== modeGeneration || !localInstallMode.value) return
  

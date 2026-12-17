@@ -1,6 +1,6 @@
 name: comfy-desktop
 base: core26
-version: '1.2.5'
+version: '1.3.0'
 title: Comfy Desktop
 icon: snap/gui/comfy-desktop.png
 summary: Desktop application for ComfyUI generative AI workflows
@@ -80,14 +80,11 @@ parts:
       - COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
     override-pull: |
       craftctl default
-      # After 1.1.9 upstream removed most code comments, which changed the patch context.
-      case "$SNAPCRAFT_PROJECT_VERSION" in
-        1.1.*) patch -p1 < "$CRAFT_PROJECT_DIR/snap/patches/desktop-snap-1.1.patch" ;;
-        *) patch -p1 < "$CRAFT_PROJECT_DIR/snap/patches/desktop-snap.patch" ;;
-      esac
+      patch -p1 < "$CRAFT_PROJECT_DIR/snap/patches/desktop-snap.patch"
     override-build: |
       export PATH="$CRAFT_STAGE/bin:$PATH"
       pnpm install --frozen-lockfile
+      patch -d node_modules/@comfyorg/shell-ui -p1 < "$CRAFT_PROJECT_DIR/snap/patches/desktop-shell-ui.patch"
       pnpm exec electron-vite build
       pnpm exec electron-builder --linux --dir --publish never \
         --config "$CRAFT_PROJECT_DIR/snap/electron-builder.yaml"

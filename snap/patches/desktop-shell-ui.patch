@@ -1,0 +1,118 @@
+diff --git a/renderer/src/panel/PanelApp.vue b/renderer/src/panel/PanelApp.vue
+--- a/renderer/src/panel/PanelApp.vue
++++ b/renderer/src/panel/PanelApp.vue
+@@ -1199,7 +1199,7 @@
+       @install="handleSetupInstall"
+       @change="handleSetupChange"
+       @location-change="handleSetupLocationChange"
+-      @complete-skip="completeFirstUseAndDismiss"
++      @complete-skip="completeFirstUseAndDismiss(true)"
+       @chain-migrate="handleFirstUseChainMigrate"
+     />
+
+diff --git a/renderer/src/panel/useFirstUseChain.ts b/renderer/src/panel/useFirstUseChain.ts
+--- a/renderer/src/panel/useFirstUseChain.ts
++++ b/renderer/src/panel/useFirstUseChain.ts
+@@ -38,7 +38,7 @@
+   chainingFirstUseToNewInstall: Ref<boolean>
+   setupConsent: Ref<SetupConsent | null>
+   savedSetup: Readonly<ShallowRef<SavedSetup | null>>
+-  completeFirstUseAndDismiss: () => Promise<void>
++  completeFirstUseAndDismiss: (launchServer?: boolean) => Promise<void>
+   handleSetupInstall: (plan: SetupPlan) => Promise<void>
+   handleSetupChange: (consent: SetupConsent, pickedInstallRoot?: string) => Promise<void>
+   handleSetupLocationChange: (installRoot: string) => void
+@@ -123,8 +123,20 @@
+     }
+   }
+
+-  async function completeFirstUseAndDismiss(): Promise<void> {
++  async function completeFirstUseAndDismiss(launchServer = false): Promise<void> {
+     await finishFirstUse()
++    if (launchServer) {
++      try {
++        const all = await window.api.getInstallations()
++        const server = all.find((installation) => installation.id === 'snap-server')
++        if (server) {
++          const outcome = await opts.performChooserLaunch(server, opts.dismissTakeoverDirect)
++          if (outcome === 'launched') return
++        }
++      } catch (err) {
++        console.warn('Could not open the local ComfyUI server:', err)
++      }
++    }
+     opts.dismissTakeoverDirect()
+   }
+
+diff --git a/renderer/src/views/installWizard/useInstallWizard.ts b/renderer/src/views/installWizard/useInstallWizard.ts
+--- a/renderer/src/views/installWizard/useInstallWizard.ts
++++ b/renderer/src/views/installWizard/useInstallWizard.ts
+@@ -143,7 +143,8 @@
+     instName,
+     suggestedName,
+     () => modeGeneration,
+-    () => emit('close')
++    () => emit('close'),
++    () => sources.value.some((source) => source.id === 'standalone')
+   )
+   const localInstallMode = computed(() => !managedBuildMode.value)
+   const customNodes = useInstallCustomNodes(
+@@ -181,7 +182,9 @@
+     const standaloneIndex = tabs.findIndex(
+       (tab) => tab.kind === 'source' && tab.source.id === 'standalone'
+     )
+-    tabs.splice(standaloneIndex + 1, 0, { key: 'managed', kind: 'managed' })
++    if (standaloneIndex !== -1) {
++      tabs.splice(standaloneIndex + 1, 0, { key: 'managed', kind: 'managed' })
++    }
+
+     return tabs
+   })
+@@ -488,8 +491,11 @@
+     defaultInstPath.value = installDir ?? ''
+     if (!keepPath || !instPath.value) instPath.value = setupInstallRoot || defaultInstPath.value
+
++    await loadSources()
++    if (gen !== modeGeneration) return
++
+     if (managedBuildMode.value) {
+-      await Promise.all([initializeManagedBuilds(gen, refreshManagedBuilds), loadSources()])
++      await initializeManagedBuilds(gen, refreshManagedBuilds)
+     } else {
+       await initializeLocalInstall(gen, source)
+     }
+@@ -510,7 +516,8 @@
+     await loadSources()
+     if (!isCurrentLocalMode(gen)) return
+
+-    const source = requestedSource ?? sources.value.find((source) => source.id === 'standalone')
++    const source =
++      requestedSource ?? sources.value.find((source) => source.id === 'standalone') ?? sources.value[0]
+     if (!source) return
+
+     if (source.id !== 'standalone') {
+diff --git a/renderer/src/views/installWizard/useManagedWorkspaceBuilds.ts b/renderer/src/views/installWizard/useManagedWorkspaceBuilds.ts
+--- a/renderer/src/views/installWizard/useManagedWorkspaceBuilds.ts
++++ b/renderer/src/views/installWizard/useManagedWorkspaceBuilds.ts
+@@ -16,7 +16,8 @@
+   instName: Ref<string>,
+   suggestedName: Ref<string>,
+   generation: () => number,
+-  onUnavailable: () => void
++  onUnavailable: () => void,
++  supportsManagedBuilds: () => boolean
+ ) {
+   const { t } = useI18n()
+   const authStore = useAuthStore()
+@@ -36,7 +37,10 @@
+   })
+   const workspaceInstallMode = ref<'managed' | 'public'>('managed')
+   const managedBuildMode = computed(
+-    () => managedWorkspaceId.value !== null && workspaceInstallMode.value === 'managed'
++    () =>
++      supportsManagedBuilds() &&
++      managedWorkspaceId.value !== null &&
++      workspaceInstallMode.value === 'managed'
+   )
+   const workspaceBuilds = computed(() => {
+     if (!managedWorkspaceId.value || authStore.status.workspaceId !== managedWorkspaceId.value)

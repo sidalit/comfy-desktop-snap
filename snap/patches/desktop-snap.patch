@@ -1,15 +1,39 @@
+diff --git a/src/main/index.ts b/src/main/index.ts
+index 2af8f04..c6f4993 100644
+--- a/src/main/index.ts
++++ b/src/main/index.ts
+@@ -333,7 +333,16 @@ async function openStartupSurface(): Promise<void> {
+   const explicitInst = settings.get('firstUseCompleted') === true ? autoStartBuild : null
+
+-  openOrFocusHomeHostWindow()
+-
+-  if (explicitInst) void startWithDesktopAndOpen(explicitInst, openWindowForAppsBuild)
++  const home = openOrFocusHomeHostWindow()
++
++  if (explicitInst?.id === 'snap-server') {
++    void dispatchSessionAction(
++      { event: { sender: home.webContents }, installationId: explicitInst.id, inst: explicitInst },
++      'launch'
++    ).catch((err: unknown) => {
++      console.warn('[auto-start] could not open the ComfyUI snap:', err)
++    })
++  } else if (explicitInst) {
++    void startWithDesktopAndOpen(explicitInst, openWindowForAppsBuild)
++  }
+ }
+
 diff --git a/src/main/lib/ipc/index.ts b/src/main/lib/ipc/index.ts
+index 1c576fe..334eb28 100644
 --- a/src/main/lib/ipc/index.ts
 +++ b/src/main/lib/ipc/index.ts
-@@ -78,10 +78,37 @@ function wireReleaseCacheBroadcast(): void {
-   })
+@@ -90,8 +90,35 @@ function wireReleaseCacheBroadcast(): void {
  }
- 
+
 -export function register(callbacks: RegisterCallbacks = {}): Promise<void> {
 +export async function register(callbacks: RegisterCallbacks = {}): Promise<void> {
    setCallbacks(callbacks)
    wireReleaseCacheBroadcast()
- 
+
 +  if (process.env.SNAP) {
 +    // The separate comfyui snap owns the local server and its runtime.
 +    const remoteUrl = process.env.COMFYUI_SERVER_URL || 'http://127.0.0.1:8188'
@@ -39,57 +63,47 @@ diff --git a/src/main/lib/ipc/index.ts b/src/main/lib/ipc/index.ts
 +
    const warnStartupWrite = (op: string) => (err: unknown) => {
      console.warn(`[ipc] Skipped startup installations ${op}:`, err)
-   }
-@@ -108,7 +135,7 @@ export function register(callbacks: RegisterCallbacks = {}): Promise<void> {
-     .catch(warnStartupWrite('ensureExists(cloud)'))
-   installations.enforceCloudName().catch(warnStartupWrite('enforceCloudName'))
- 
+@@ -122,5 +149,5 @@ export function register(callbacks: RegisterCallbacks = {}): Promise<void> {
+     .catch(warnStartupWrite('enforceCloudDefaults'))
+
 -  {
 +  if (!process.env.SNAP) {
      let desktopInfo: ReturnType<typeof detectDesktopInstall> = null
      try {
-       desktopInfo = detectDesktopInstall()
 diff --git a/src/main/lib/ipc/sessionActions/launch.ts b/src/main/lib/ipc/sessionActions/launch.ts
+index 8d0a5df..0bcebde 100644
 --- a/src/main/lib/ipc/sessionActions/launch.ts
 +++ b/src/main/lib/ipc/sessionActions/launch.ts
-@@ -1541,7 +1541,7 @@ async function runLaunch(
-     })
+@@ -1586,5 +1586,5 @@ async function runLaunch(
      try {
        await waitForUrl(rawUrl, {
 -        timeoutMs: 15000,
 +        timeoutMs: installationId === 'snap-server' ? 120000 : 15000,
          signal: abort.signal,
          onPoll: ({ elapsedMs }) => {
-           const secs = Math.round(elapsedMs / 1000)
 diff --git a/src/main/lib/updater.ts b/src/main/lib/updater.ts
+index 4193829..5c67b0c 100644
 --- a/src/main/lib/updater.ts
 +++ b/src/main/lib/updater.ts
-@@ -151,6 +151,7 @@ export function notifyAutoUpdateChanged(): void {
- }
- 
+@@ -153,4 +153,5 @@ export function notifyAutoUpdateChanged(): void {
+
  function isSystemPackageInstall(): boolean {
 +  if (process.env.SNAP) return true
    if (process.platform !== 'linux' || !app.isPackaged) return false
    if (process.env.APPIMAGE) return false
-   const appPath = app.getPath('exe')
-@@ -189,6 +190,7 @@ function forbidDowngrade(): void {
- export function syncInstallOnQuitPolicy(): void {
+@@ -191,4 +192,5 @@ export function syncInstallOnQuitPolicy(): void {
    try {
      electronAutoUpdater.autoInstallOnAppQuit =
 +      !process.env.SNAP &&
        !_installOnQuitSuppressedForSession &&
        !_installOnQuitHeldForNonNewerBuild &&
-       !isStartupInstallEnabled() &&
-@@ -303,6 +305,7 @@ function emitDesktopUpdateError(
- }
- 
+@@ -319,4 +321,5 @@ function emitDesktopUpdateError(
+
  function getAutoUpdater() {
 +  if (process.env.SNAP) return undefined
    return todesktop.autoUpdater
  }
- 
-@@ -510,6 +513,9 @@ async function checkForUpdate(
- export function runCheck(
+@@ -527,4 +530,7 @@ export function runCheck(
    source: string
  ): Promise<{ available: boolean; version?: string; error?: string }> {
 +  if (process.env.SNAP) {
@@ -97,26 +111,20 @@ diff --git a/src/main/lib/updater.ts b/src/main/lib/updater.ts
 +  }
    return checkForUpdate(source)
  }
- 
-@@ -525,6 +531,7 @@ export function onUpdateStateChanged(cb: (state: AppUpdateState) => void): () =>
- }
- 
+@@ -542,4 +548,5 @@ export function onUpdateStateChanged(cb: (state: AppUpdateState) => void): () =>
+
  export async function downloadUpdate(): Promise<void> {
 +  if (process.env.SNAP) return
    _userInitiatedDownload = true
    emitUpdateTelemetry(
-     'comfy.desktop.app_update.download_started',
-@@ -558,6 +565,7 @@ export async function downloadUpdate(): Promise<void> {
- }
- 
+@@ -575,4 +582,5 @@ export async function downloadUpdate(): Promise<void> {
+
  export function installUpdate(userInitiated = true): void {
 +  if (process.env.SNAP) return
    const updateSource: InstallAttemptSource = userInitiated ? 'install_call' : 'startup_install'
    if (isSessionEnding()) {
-     return
-@@ -971,6 +979,10 @@ function stopRunningComfyWhenQuittingForUpdate(): void {
- }
- 
+@@ -990,4 +998,8 @@ function stopRunningComfyWhenQuittingForUpdate(): void {
+
  export function register(): void {
 +  if (process.env.SNAP) {
 +    electronAutoUpdater.autoDownload = false
@@ -124,127 +132,31 @@ diff --git a/src/main/lib/updater.ts b/src/main/lib/updater.ts
 +  }
    bindUpdaterEvents()
    app.on('before-quit', stopRunningComfyWhenQuittingForUpdate)
- 
-@@ -999,6 +1011,8 @@ export function register(): void {
- 
+@@ -1018,4 +1030,6 @@ export function register(): void {
    ipcMain.handle('get-app-update-state', () => getCurrentUpdateState())
- 
+
 +  if (process.env.SNAP) return
 +
    const runAutoCheck = (): void => {
      runCheck('auto-check').catch(() => {})
-   }
 diff --git a/src/main/settings.ts b/src/main/settings.ts
+index 339ce0d..717a110 100644
 --- a/src/main/settings.ts
 +++ b/src/main/settings.ts
-@@ -84,7 +84,7 @@ type SettingsDefaults = Pick<KnownSettings, DefaultedSettingKey>
- 
+@@ -40,5 +40,5 @@ type SettingsDefaults = Pick<KnownSettings, DefaultedSettingKey>
  const dataPath = path.join(configDir(), 'settings.json')
- 
+
 -const SHARED_ROOT = path.join(defaultDataRoot(), 'ComfyUI-Shared')
 +const SHARED_ROOT = process.env.SNAP_USER_COMMON || path.join(defaultDataRoot(), 'ComfyUI-Shared')
- 
+
  export type SettingTelemetryValue = boolean | number | string | null
- 
 diff --git a/src/main/sources/index.ts b/src/main/sources/index.ts
+index 1da62a6..c25954f 100644
 --- a/src/main/sources/index.ts
 +++ b/src/main/sources/index.ts
-@@ -17,4 +17,5 @@ const sources: SourcePlugin[] = [
-   comfybuilder
+@@ -18,3 +18,4 @@ const sources: SourcePlugin[] = [
  ]
- 
+
 -export default sources
 +// Installed environments remain owned by snap refresh, not Desktop's installer.
 +export default process.env.SNAP ? [remote, cloud] : sources
-diff --git a/src/renderer/src/panel/PanelApp.vue b/src/renderer/src/panel/PanelApp.vue
---- a/src/renderer/src/panel/PanelApp.vue
-+++ b/src/renderer/src/panel/PanelApp.vue
-@@ -933,7 +933,7 @@ onUnmounted(() => {
-         @install="handleSetupInstall"
-         @change="handleSetupChange"
-         @location-change="handleSetupLocationChange"
--        @complete-skip="completeFirstUseAndDismiss"
-+        @complete-skip="completeFirstUseAndDismiss(true)"
-         @chain-migrate="handleFirstUseChainMigrate"
-       />
-     </template>
-diff --git a/src/renderer/src/panel/useFirstUseChain.ts b/src/renderer/src/panel/useFirstUseChain.ts
---- a/src/renderer/src/panel/useFirstUseChain.ts
-+++ b/src/renderer/src/panel/useFirstUseChain.ts
-@@ -35,7 +35,7 @@ export interface FirstUseChainApi {
-   chainingFirstUseToNewInstall: Ref<boolean>
-   setupConsent: Ref<SetupConsent | null>
-   savedSetup: Readonly<ShallowRef<SavedSetup | null>>
--  completeFirstUseAndDismiss: () => Promise<void>
-+  completeFirstUseAndDismiss: (launchServer?: boolean) => Promise<void>
-   handleSetupInstall: (plan: SetupPlan) => Promise<void>
-   handleSetupChange: (consent: SetupConsent, pickedInstallRoot?: string) => Promise<void>
-   handleSetupLocationChange: (installRoot: string) => void
-@@ -120,8 +120,20 @@ export function useFirstUseChain(opts: FirstUseChainOpts): FirstUseChainApi {
-     }
-   }
- 
--  async function completeFirstUseAndDismiss(): Promise<void> {
-+  async function completeFirstUseAndDismiss(launchServer = false): Promise<void> {
-     await finishFirstUse()
-+    if (launchServer) {
-+      try {
-+        const all = await window.api.getInstallations()
-+        const server = all.find((installation) => installation.id === 'snap-server')
-+        if (server) {
-+          const outcome = await opts.performChooserLaunch(server, opts.dismissTakeoverDirect)
-+          if (outcome === 'launched') return
-+        }
-+      } catch (err) {
-+        console.warn('Could not open the local ComfyUI server:', err)
-+      }
-+    }
-     opts.dismissTakeoverDirect()
-   }
- 
-diff --git a/src/renderer/src/views/InstallWizardModal.vue b/src/renderer/src/views/InstallWizardModal.vue
---- a/src/renderer/src/views/InstallWizardModal.vue
-+++ b/src/renderer/src/views/InstallWizardModal.vue
-@@ -153,7 +153,10 @@ const managedWorkspaceId = computed(() => {
- })
- const workspaceInstallMode = ref<'managed' | 'public'>('managed')
- const managedBuildMode = computed(
--  () => managedWorkspaceId.value !== null && workspaceInstallMode.value === 'managed'
-+  () =>
-+    sources.value.some((source) => source.id === 'standalone') &&
-+    managedWorkspaceId.value !== null &&
-+    workspaceInstallMode.value === 'managed'
- )
- const localInstallMode = computed(() => !managedBuildMode.value)
- const setupPicked = computed(
-@@ -180,7 +183,9 @@ const installSourceTabs = computed<InstallSourceTab[]>(() => {
-   const standaloneIndex = tabs.findIndex(
-     (tab) => tab.kind === 'source' && tab.source.id === 'standalone'
-   )
--  tabs.splice(standaloneIndex + 1, 0, { key: 'managed', kind: 'managed' })
-+  if (standaloneIndex !== -1) {
-+    tabs.splice(standaloneIndex + 1, 0, { key: 'managed', kind: 'managed' })
-+  }
- 
-   return tabs
- })
-@@ -642,6 +647,9 @@ async function initializeInstallMode(
-   defaultInstPath.value = installDir ?? ''
-   if (!keepPath || !instPath.value) instPath.value = setupInstallRoot || defaultInstPath.value
- 
-+  await loadSources()
-+  if (gen !== modeGeneration) return
-+
-   if (managedBuildMode.value) {
-     await Promise.all([initializeManagedBuilds(gen, refreshManagedBuilds), loadSources()])
-   } else {
-@@ -693,7 +701,8 @@ async function initializeLocalInstall(gen: number, requestedSource?: Source): Pr
-   await loadSources()
-   if (gen !== modeGeneration || !localInstallMode.value) return
- 
--  const source = requestedSource ?? sources.value.find((source) => source.id === 'standalone')
-+  const source =
-+    requestedSource ?? sources.value.find((source) => source.id === 'standalone') ?? sources.value[0]
-   if (!source) return
- 
-   if (source.id !== 'standalone') {

@@ -1,6 +1,6 @@
 name: comfy-desktop
 base: core26
-version: '1.3.0'
+version: '1.4.0'
 title: Comfy Desktop
 icon: snap/gui/comfy-desktop.png
 summary: Desktop application for ComfyUI generative AI workflows

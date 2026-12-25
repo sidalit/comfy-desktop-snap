@@ -5,13 +5,34 @@ title: Comfy Desktop
 icon: snap/gui/comfy-desktop.png
 summary: Desktop application for ComfyUI generative AI workflows
 description: |
-  Comfy Desktop provides a desktop interface for ComfyUI workflows, with
-  support for local and remote servers. The comfyui snap supplies the local
-  server and GPU runtime separately, running as a system service.
+  Comfy Desktop is a desktop application for building and running ComfyUI
+  generative AI workflows on a local or remote server.
 
-  Launch Comfy Desktop from the application menu or run comfy-desktop.
-  It connects to the local server at http://127.0.0.1:8188 by default.
-  Models are supplied separately.
+  **Requirements**
+
+  The local server comes from the comfyui snap, which is installed and started
+  automatically. Models are downloaded separately.
+
+  **Getting started**
+
+  Open Comfy Desktop from your application menu. It connects to the local
+  server on `http://127.0.0.1:8188`. To download models, open Manager > Model
+  Manager.
+
+  **Settings**
+
+  To use another server, run this command and reopen the application:
+
+     sudo snap set comfy-desktop server-url=http://192.168.1.20:8188
+
+  Settings are stored in ~/snap/comfy-desktop/common.
+
+  **Access**
+
+  Comfy Desktop can open files in your home directory. To save your sign-in in
+  the desktop keyring, run:
+
+     sudo snap connect comfy-desktop:password-manager-service
 license: AGPL-3.0-or-later
 grade: stable
 confinement: strict
